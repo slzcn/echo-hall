@@ -17,7 +17,7 @@
   let _totalUnread = 0;
   let _tailPoll = null;          // 会话窗兜底轮询
   const _tailPollFlights = new Map();
-  let _lastMsgId = 0;            // 已渲染的最大消息 id(兜底轮询/实时去重)
+  let chatGeneration=0;
 
   // ---- 缓存(对齐聊天室 prefetchCache/快照): 让打开瞬时, 网络回来再覆盖 ----
   const DM_PREFETCH_TTL = 60000;   // 预取有效期 60s(同房间 prefetchTtlMs)
@@ -238,15 +238,18 @@
   // 层级固定两级: 收件箱(列表) → 会话(单聊)。会话返回【一定回列表】(不论从列表点进还是长按头像直接进),
   //   列表返回则回"调出私信的上一页"(大厅/房间/个人空间)。见 backChat/closeInbox。
   async function openChat(otherUid, otherName, otherEmoji, otherColor){
+    const generation=++chatGeneration;
     try{ await awaitSb(); }catch(e){}
+    if(generation!==chatGeneration) return;
     if(!myUid){ toast('身份加载中，请稍后再试'); return; }
     if(otherUid===myUid){ toast('不能给自己发私信'); return; }
     if(isSoulTarget(otherUid, otherName)){ toast('灵魂暂不支持私信哦'); return; }
+    curThread=null;
+    stopTailPoll();
     $('#dmChatTitle').textContent=otherName||'私信';
     $('#dmChatMask').classList.add('on'); $('#dmChatDrawer').classList.add('on');
     try{ ehArm(); }catch(e){}
     bindChatViewport();
-    _lastMsgId=0;
     // 命中预取(hover/按下时已开始拉)→ 复用其 promise 瞬开; 否则现拉。都走单跳 eh_dm_open。
     const hit=_chatPrefetch[otherUid];
     let req;
@@ -257,19 +260,24 @@
     $('#dmChatStream').innerHTML='<div class="empty-hint">加载中…</div>';
     try{
       const res=await req;
+      if(generation!==chatGeneration) return;
       if(!res || !res.thread_id) throw new Error('bad response');
-      curThread={ id:res.thread_id, otherUid, otherName, otherEmoji, otherColor };
-      renderMessages(res.messages||[]);
+      // 轮询游标只由快照与轮询推进，实时事件和发送回执可能乱序。
+      const rows=res.messages||[];
+      curThread={ id:res.thread_id, cursor:Math.max(0,(rows[0]?.id||1)-1), otherUid, otherName, otherEmoji, otherColor };
+      renderMessages(rows);
       markRead();                 // fire-and-forget: 标已读不阻塞首屏(RPC 里没做, 这里补)
       startTailPoll();
       // 不再自动 focus 输入框: 打开即聚焦会触发 :focus-within 让 composer padding 变化闪一下
       //   (且 iOS 程序化 focus 多半弹不出键盘, 纯闪无收益)。让用户主动点输入框才聚焦。
     }catch(e){
+      if(generation!==chatGeneration) return;
       console.warn('openChat',e);
       $('#dmChatStream').innerHTML='<div class="empty-hint">打开会话失败：'+esc(String(e.message||e))+'</div>';
     }
   }
   function closeChat(){
+    ++chatGeneration;
     try{ if($('#dmChatMask').classList.contains('on')) EhSfx.play('back'); }catch(e){}
     unbindChatViewport();
     const inp=$('#dmChatInput'); if(inp){ try{ inp.blur(); }catch(e){} }   // 收键盘, 免关窗后 vv 仍缩着
@@ -285,20 +293,25 @@
     scrollBottom();
   }
   function appendMsg(m){
-    if(m.id && m.id<=_lastMsgId) return;             // 去重
-    if(m.id) _lastMsgId=Math.max(_lastMsgId,m.id);
     const stream=$('#dmChatStream'); if(!stream) return;
     if(m.id && stream.querySelector(`[data-dmid="${m.id}"]`)) return;
     const mine=m.from_uid===myUid;
     const div=document.createElement('div');
     div.className='dm-msg '+(mine?'me':'them'); if(m.id) div.dataset.dmid=m.id;
     div.innerHTML=`${esc(m.text)}<span class="dm-t">${fmtTime(m.created_at)}</span>`;
-    stream.appendChild(div);
+    placeMessage(stream,div,m.id);
+    return true;
+  }
+  function placeMessage(stream,div,id){
+    const next=Array.from(stream.children).find(n=>n!==div &&
+      (!n.dataset.dmid || Number(n.dataset.dmid)>Number(id)));
+    stream.insertBefore(div,next||null);
   }
   function scrollBottom(){ const s=$('#dmChatStream'); if(s) s.scrollTop=s.scrollHeight; }
 
   async function sendChat(){
     if(!curThread || !myUid) return;
+    const thread=curThread;
     const inp=$('#dmChatInput'); const text=(inp.value||'').trim();
     if(!text) return;
     inp.value=''; syncSendState();
@@ -312,9 +325,14 @@
         .insert({thread_id:curThread.id, from_uid:myUid, text})
         .select('id,created_at').single();
       if(error) throw error;
-      if(data){ div.dataset.dmid=data.id; _lastMsgId=Math.max(_lastMsgId,data.id);
+      if(thread!==curThread) return;
+      if(data){
+        if(stream.querySelector(`[data-dmid="${data.id}"]`)){ div.remove(); return; }
+        div.dataset.dmid=data.id;
+        placeMessage(stream,div,data.id);
         div.querySelector('.dm-t').textContent=fmtTime(data.created_at); }
     }catch(e){
+      if(thread!==curThread) return;
       console.warn('sendChat',e); div.style.opacity='.4';
       div.querySelector('.dm-t').textContent='发送失败'; toast('私信发送失败');
     }
@@ -328,20 +346,28 @@
   // ---- 兜底轮询(实时丢事件时自愈, 仅会话窗开着时) ----
   function pollTail(){
     if(!curThread) return Promise.resolve();
-    const tid=curThread.id, active=_tailPollFlights.get(tid);
+    const thread=curThread, tid=thread.id, active=_tailPollFlights.get(thread);
     if(active) return active;
     const flight=(async()=>{
       try{
         const {data}=await sb.from('eh_dm_messages').select('id,from_uid,text,created_at')
-          .eq('thread_id',tid).gt('id',_lastMsgId).order('id',{ascending:true});
-        if(!curThread || curThread.id!==tid) return;
+          .eq('thread_id',tid).gt('id',thread.cursor).order('id',{ascending:true});
+        if(curThread!==thread) return;
         if(data && data.length){ let hadOther=false;
-          data.forEach(m=>{ appendMsg(m); if(m.from_uid!==myUid) hadOther=true; });
-          scrollBottom(); if(hadOther) markRead();
+          let added=false;
+          for(const m of data){
+            if(!appendMsg(m)) continue;
+            added=true;
+            if(m.from_uid!==myUid) hadOther=true;
+          }
+          // 保留最近 20 条的重叠区，补偿延迟提交。
+          if(data.length>20) thread.cursor=data[data.length-21].id;
+          if(added) scrollBottom();
+          if(hadOther) markRead();
         }
       }catch(e){}
-    })().finally(()=>{ if(_tailPollFlights.get(tid)===flight) _tailPollFlights.delete(tid); });
-    _tailPollFlights.set(tid,flight);
+    })().finally(()=>{ if(_tailPollFlights.get(thread)===flight) _tailPollFlights.delete(thread); });
+    _tailPollFlights.set(thread,flight);
     return flight;
   }
   function startTailPoll(){
@@ -357,9 +383,9 @@
     dmChan=sb.channel('dm:'+myUid)
       .on('postgres_changes',{event:'INSERT',schema:'public',table:'eh_dm_messages'}, ({new:m})=>{
         if(!m) return;
-        if(m.from_uid===myUid){ if(m.id) _lastMsgId=Math.max(_lastMsgId,m.id); return; }  // 自己发的忽略(乐观渲染已处理)
+        if(m.from_uid===myUid) return;  // 自己发的忽略(乐观渲染已处理)
         if(curThread && m.thread_id===curThread.id){
-          appendMsg(m); scrollBottom(); markRead();
+          if(appendMsg(m)){ scrollBottom(); markRead(); }
         } else {
           _totalUnread++; paintUnread(); pingUnread();
           if($('#dmInboxMask')?.classList.contains('on')) refreshUnread();
