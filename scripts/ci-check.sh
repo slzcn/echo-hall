@@ -141,6 +141,11 @@ else
 fi
 
 section "1a3c. Presence 与私信轮询 single-flight"
+if node --test scripts/journey-private-location.js; then
+  pass "本机足迹授权、后台暂停及身份切换"
+else
+  fail "本机足迹状态回归"
+fi
 if node --test scripts/journey-response-order.js; then
   pass "私信切换、乱序补偿与后台查询时序"
 else

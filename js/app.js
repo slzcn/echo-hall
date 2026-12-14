@@ -65,6 +65,7 @@ function bindPagehideAuthToken(){
   if(_pagehideAuthBound || !sb || !sb.auth) return;
   _pagehideAuthBound=true;
   sb.auth.onAuthStateChange((_event,session)=>{
+    if(_event==='SIGNED_OUT' || (myUid && session?.user && session.user.id!==myUid)) window.EhTrail?.identity(null);
     _pagehideAccessToken=session?.access_token||'';
     window.__EH_ACCESS_TOKEN=_pagehideAccessToken;
   });
@@ -364,6 +365,7 @@ async function ensureAuth(){
   let session = await resolveSession();
   let uid = session?.user?.id;
   if(!uid){
+    window.EhTrail?.identity(null);
     // 二次确认后仍无 session:
     //  · 正式账号 → 判定登录确已失效: 只清本地登录态(不重掷名字、不匿名冒充), 提示重登, 直接返回。
     //    不再 signInAnonymously 顶替(那会造出随机匿名 uid + 冲掉身份, 且用户以为还是自己)。
@@ -394,7 +396,7 @@ async function ensureAuth(){
       if(reroll){ rollIdentity(); }   // 只在残留正式身份时重掷
     }catch(e){ _ehCatch('ensureAuth',e); }
   }
-  myUid = uid; me.id = uid; saveIdentity(); resyncMsgOwnership();
+  myUid = uid; window.EhTrail?.identity(myUid); me.id = uid; saveIdentity(); resyncMsgOwnership();
   // 真实 session 是匿名的, 但缓存 me 还标着正式账号 → 同样纠正+重掷昵称(防旧缓存残留冒充+同名)
   if(session?.user && !session.user.email && me && me.registered){
     me.registered=false; me.role='user'; me.username='';
@@ -10794,6 +10796,7 @@ async function openMe(){
         <button class="dbtn" id="meReroll">${isBound?'✏️ 编辑资料':'🎲 换个身份'}</button>
         <button class="dbtn me-dm-entry" id="meDmEntry">✉️ <span>私信</span><span class="mde-badge" id="meDmBadge"></span></button>
       </div>
+      ${window.EhTrail?'<button class="dbtn" id="meTrail">◎ 我的足迹</button>':''}
     </div>
     <div class="dsec"><div class="dl">游戏战绩<span class="dl-refresh" id="meStatsRefresh" title="刷新">↻</span></div>
       <div class="dcard" id="meStatsList"><div class="empty-hint">加载中…</div></div></div>
@@ -10806,6 +10809,8 @@ async function openMe(){
   $('#meMask').classList.add('on'); $('#meDrawer').classList.add('on'); ehArm();
   $('#meBtn')&&$('#meBtn').classList.add('active'); $('#meBtnHall')&&$('#meBtnHall').classList.add('active');
   bindMeActions(isBound);
+  const trailButton=$('#meTrail');
+  if(trailButton){ trailButton.onclick=()=>window.EhTrail.open();window.EhTrail.render(); }
   // 私信徽标: 面板刚由 innerHTML 现渲染出空 #meDmBadge, 未读数(房间列表/聊天室早算好)已在 dm.js 的
   //   _totalUnread 里 —— 立即用已知值画上, 不空等下一次 refreshUnread(否则"进个人空间才慢慢读出来")。
   try{ window.EhDM && EhDM.paintNow && EhDM.paintNow(); }catch(e){}
@@ -10958,6 +10963,7 @@ async function sendVerifyEmail(){
 // 退出/切换身份：登出 Supabase + 清本地身份 → 回入场页
 async function logoutIdentity(bound){
   if(!await ehConfirm(bound?'确定退出登录？':'确定退出并换一个新身份？', bound?'退出登录':'切换身份')) return;
+  window.EhTrail?.stop(); window.EhTrail?.identity(null);
   clearLastRoom();   // ★ 同步先清: 不在房间里登出(curRoom=null)时 leaveRoom 会被跳过, 避免 eh_last_room 残留 → 换账号后进错房
   try{ if(curRoom) await leaveRoom(); }catch(e){ _ehCatch('backToLobby',e); }
   try{ await unsubscribeWorld(); }catch(e){ _ehCatch('backToLobby',e); }
@@ -11199,7 +11205,7 @@ async function doLogin(){
   btn.disabled=false; btn.textContent='登 录';
   if(error){ loginErr.textContent='账号或密码错误'; return; }
   if(sess.session?.access_token) _pagehideAccessToken=sess.session.access_token;
-  myUid=sess.user.id; resyncMsgOwnership();
+  myUid=sess.user.id; window.EhTrail?.identity(myUid); resyncMsgOwnership();
   const { data:prof }=await sb.from('eh_users').select('name,emoji,color').eq('id',myUid).maybeSingle();
   me = prof && prof.name
     ? { id:myUid, name:prof.name, emoji:prof.emoji||'🦊', color:prof.color||EH_CONFIG.identityDefaultC, registered:true, username:(/^\S+@\S+\.\S+$/.test(account)?undefined:account) }
@@ -11255,7 +11261,7 @@ async function doRegister(){
   btn.disabled=false; btn.textContent='注 册 并 进 入';
   if(error){ regErr.textContent='注册成功但登录失败，请回登录页手动登录'; return; }
   if(sess.session?.access_token) _pagehideAccessToken=sess.session.access_token;
-  myUid=sess.user.id;
+  myUid=sess.user.id; window.EhTrail?.identity(myUid);
   // 用注册的用户名更新前台昵称 + 缓存 username/registered/email(个人空间首屏直显@用户名, 邮箱验证入口依赖 me.email)
   me.name=username; me.id=myUid; me.username=username; me.registered=true;
   me.email=email||''; if(email){ me.emailVerified=false; }
