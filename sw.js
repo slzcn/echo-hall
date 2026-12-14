@@ -127,7 +127,7 @@ async function installOfflineShell() {
   ]);
 }
 
-const NETWORK_ONLY_HOSTS = ['supabase.co', 'supabase.in'];
+const NETWORK_ONLY_HOSTS = ['supabase.co', 'supabase.in', 'tile.openstreetmap.org'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

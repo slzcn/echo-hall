@@ -79,3 +79,19 @@ for(const source of ['INITIAL_SESSION','fallback']){
     assert.equal(a.active.size,0);
   });
 }
+test('map never bridges a pause and ignores late loads after close',async()=>{
+  const src=fs.readFileSync('js/trail-map.js','utf8');
+  const ctx={module:{exports:{}}};
+  vm.runInNewContext(src,ctx);
+  const {sections,createView}=ctx.module.exports;
+  const points=['a','a','b','b','c'].map((segment,i)=>({segment,lat:31,lon:121+i/1000}));
+  assert.deepEqual(Array.from(sections(points),s=>s.length),[2,2,1]);
+  let finish,painted=0,errors=0;
+  const view=createView(()=>new Promise(r=>{finish=r}),()=>{painted++},()=>{errors++});
+  const pending=view.show(points);view.close();finish();await pending;
+  assert.equal(painted,0);
+  const retry=view.show(points);finish();await retry;
+  assert.equal(painted,1);
+  const broken=createView(()=>Promise.reject(Error('offline')),()=>{},()=>{errors++});
+  await broken.show(points);assert.equal(errors,1);
+});
