@@ -1,0 +1,56 @@
+const test=require('node:test'), assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const code=fs.readFileSync('js/location.js','utf8');
+function setup(data=new Map()){
+  const calls=[],active=new Set(), permission={state:'granted'};
+  const env={module:{exports:{}},document:{hidden:false},navigator:{
+    permissions:{query:async()=>permission},
+    geolocation:{watchPosition(ok,err){const id=calls.length;calls.push({ok,err});active.add(id);return id},
+      clearWatch(id){active.delete(id)}}},
+    localStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}};
+  vm.runInNewContext(code,env);
+  const track=env.module.exports(()=>{});
+  const point=(i,accuracy=10)=>calls[i].ok({timestamp:Date.now(),coords:{latitude:31,longitude:121,accuracy}});
+  return {track,calls,point,permission,data,active,doc:env.document};
+}
+test('first visit, denial, retry, pause, resume, stop and stale events',async()=>{
+  const {track:t,calls,point,doc,active,data}=setup();
+  await t.identity('a'); assert.equal(calls.length,0);
+  t.start(true);calls[0].err({code:1});assert.equal(active.size,0);
+  t.start(true);point(1,400);assert.equal(t.rows().length,0);
+  point(1);point(1);assert.equal(t.rows().length,1);
+  doc.hidden=true;t.pause();point(1);assert.equal(active.size,0);
+  doc.hidden=false;await Promise.all([t.resume(),t.resume()]);
+  assert.equal(active.size,1);point(2);assert.equal(t.rows().length,2);
+  assert.notEqual(t.rows()[0].segment,t.rows()[1].segment);
+  t.stop();point(2);assert.equal(t.rows().length,2);
+  const next=setup(data);await next.track.identity('a');assert.equal(next.calls.length,0);
+  t.clear();assert.equal(t.rows().length,0);
+});
+test('auto requires consent and grant, never leaks across identities',async()=>{
+  const a=setup();await a.track.identity('a');a.track.start(true);a.point(0);
+  const b=setup(a.data);await b.track.identity('a');assert.equal(b.calls.length,1);
+  await b.track.identity('b');b.point(0);assert.equal(b.track.rows().length,0);
+  assert.equal(b.active.size,0);
+  const c=setup(a.data);c.permission.state='prompt';await c.track.identity('a');
+  assert.equal(c.calls.length,0);
+  c.track.start(false);c.point(0);
+  const d=setup(c.data);await d.track.identity('a');assert.equal(d.calls.length,0);
+});
+test('stop invalidates a pending permission check',async()=>{
+  const a=setup();await a.track.identity('a');a.track.start(true);a.point(0);
+  const b=setup(a.data);const pending=b.track.identity('a');b.track.stop();await pending;
+  assert.equal(b.calls.length,0);
+});
+test('revocation clears automatic mode and rejects late callbacks',async()=>{
+  const a=setup();await a.track.identity('a');a.track.start(true);a.point(0);
+  await Promise.resolve();await new Promise(r=>setImmediate(r));
+  a.permission.state='denied';a.permission.onchange();
+  assert.equal(a.active.size,0);a.point(0);
+  const b=setup(a.data);await b.track.identity('a');assert.equal(b.calls.length,0);
+  assert.equal(b.track.rows().length,1);
+});
+test('expired points are removed when reading local history',async()=>{
+  const data=new Map([['eh.trail.v1.a',JSON.stringify([{time:Date.now()-8*86400000}])]]);
+  const a=setup(data);await a.track.identity('a');assert.equal(a.track.rows().length,0);
+});
