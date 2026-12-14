@@ -146,18 +146,37 @@ dialog.innerHTML=`
 #ehTrail button:disabled{opacity:.45}#ehTrail label{display:block;padding:12px 0}
 #ehTrail input{accent-color:#56decc;margin-right:8px}
 #ehTrail output{display:block;color:#75e8d7;margin:10px 0}
-#ehTrail canvas{width:100%;display:block;border-radius:12px;background:#0a1220}
+#ehTrail canvas[data-plot]{width:100%;display:block;border-radius:12px;background:#0a1220}
 #ehTrail ol{list-style:none;padding:0;max-height:140px;overflow:auto;font:12px/1.9 monospace;color:#c5d6e9}
 #ehTrailStop{position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);right:10px;z-index:99999;font:12px system-ui;background:#12443f;color:#aaffee;border:1px solid #559d90}
 #ehTrail [hidden],#ehTrailStop[hidden]{display:none!important}
+#ehTrail [data-map-open]{width:100%;background:#153a45;color:#8bfff0;margin-top:10px}
+#ehTrail [data-map-note]{display:block;margin:6px auto 10px;text-align:center;color:#b5c5d8}
+#ehTrail [data-map]{width:100%;height:clamp(225px,33dvh,315px);border-radius:14px;isolation:isolate;touch-action:none}
+#ehTrail [data-map] a{color:#105484}
+#ehTrail [data-map] .leaflet-control-attribution{font-size:10px}
+#ehTrail [data-map-tools]{display:flex;gap:8px;margin-top:10px}
+#ehTrail [data-map-tools] button{flex:1;padding:6px}
+#ehTrail [data-map-detail]{padding-bottom:8px;font-size:13px;color:#82efdf;text-align:center}
+#ehTrail ol button{width:100%;padding:7px 2px;background:none;color:inherit;border-bottom:1px solid #30445a;border-radius:0}
+#ehTrail ol button:hover{background:#1e3046}
+#ehTrailStop{height:38px;width:38px;padding:7px;border-radius:50%}
 </style>
 <header><strong>我的足迹</strong><button aria-label="关闭足迹">关闭</button></header>
-<p>仅在 EH 前台记录精确位置。切到后台或锁屏时暂停，返回后分段记录。位置只保存在此浏览器，不上传或共享。</p>
+<p>前台记录，后台暂停。足迹存本机，底图由 OpenStreetMap 提供。</p>
 <output aria-live="polite"></output>
 <label><input type="checkbox" checked>以后打开 EH 自动记录</label>
 <footer><button data-action>开启记录</button><button data-clear>清空足迹</button></footer>
 <select id="ehTrailDay" aria-label="记录日期"></select>
-<canvas width="640" height="320" aria-label="当天相对轨迹，北向上，断点不连线"></canvas>
+<section data-map-panel hidden>
+<button data-map-open></button>
+<small data-map-note></small>
+<div data-map-detail hidden></div>
+<div data-map hidden aria-label="足迹街道地图"></div>
+<div data-map-tools hidden><button data-overview>全程</button><button data-last>最后位置</button></div>
+
+</section>
+<canvas data-plot width="640" height="320" aria-label="当天相对轨迹，北向上，断点不连线"></canvas>
 <p data-total></p><ol></ol>
 <p>本机最多保留近 7 天的 3000 个点，访问时清理过期记录。清除网站数据会删除足迹。停止记录会同时关闭自动开启。</p>`;
 const badge=document.createElement('button');
@@ -165,9 +184,13 @@ badge.id='ehTrailStop';badge.hidden=true;
 document.body.append(dialog,badge);
 const get=s=>dialog.querySelector(s),day=get('select'),auto=get('input'),action=get('[data-action]');
 const trail=tracker(render);
+const street=window.EhTrailMap?.(dialog);
+get('[data-map-panel]').hidden=!street;
+dialog.onclose=()=>{ if(!dialog.open) street?.close(); };
+badge.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>';
 const date=t=>new Date(t).toLocaleDateString('sv-SE');
 function plot(points){
-  const ctx=get('canvas').getContext('2d');
+  const ctx=get('[data-plot]').getContext('2d');
   if(!ctx) return;
   ctx.clearRect(0,0,640,320);
   ctx.strokeStyle='#1b3041';ctx.beginPath();
@@ -192,9 +215,9 @@ function plot(points){
 }
 function render(){
   const {uid,mode,status}=trail.state();
-  badge.hidden=!mode;badge.textContent='◎ '+status+' · 停止';
+  badge.hidden=!mode;badge.title=status+' · 点击停止定位';badge.setAttribute('aria-label',badge.title);
   const entry=document.getElementById('meTrail');
-  if(entry) entry.textContent='◎ 我的足迹'+(mode?' · '+status:'');
+  if(entry) entry.textContent='◎ 我的足迹 · 地图'+(mode?' · '+status:'');
   if(!dialog.open) return;
   get('output').textContent=status+(mode==='auto'?' · 自动模式':mode?' · 仅本次':'');
   action.textContent=mode?'停止记录':'开启记录';action.disabled=!uid;
@@ -204,15 +227,18 @@ function render(){
   const dates=[...new Set(rows.map(p=>date(p.time)))].reverse();
   const selected=dates.includes(day.value)?day.value:dates[0];
   day.replaceChildren(...dates.map(d=>new Option(d,d,false,d===selected)));
-  day.hidden=get('canvas').hidden=!rows.length;
+  day.hidden=get('[data-plot]').hidden=!rows.length;
   const points=rows.filter(p=>date(p.time)===selected);
-  get('[data-total]').textContent=points.length?points.length+' 个点 · 北向上 · 橙点为最后位置 · 列表显示最近 50 点':'暂无足迹';
-  if(points.length) plot(points);else get('canvas').width=640;
+  get('[data-total]').textContent=points.length?points.length+' 个点 · 列表显示最近 50 点':'暂无个人足迹';
+  if(points.length) plot(points);else get('[data-plot]').width=640;
+  street?.update(points,selected);
   const list=get('ol');list.replaceChildren();
   for(const p of points.slice(-50).reverse()){
     const li=document.createElement('li');
-    li.textContent=new Date(p.time).toLocaleTimeString('zh-CN',{hour12:false})+'  '+p.lat.toFixed(5)+', '+p.lon.toFixed(5)+' ±'+p.accuracy+'m';
-    list.append(li);
+    const row=document.createElement('button');
+    row.textContent=new Date(p.time).toLocaleTimeString('zh-CN',{hour12:false})+'  '+p.lat.toFixed(5)+', '+p.lon.toFixed(5)+' ±'+p.accuracy+'m';
+    row.onclick=()=>street?.focus(p);
+    li.append(row);list.append(li);
   }
 }
 get('header button').onclick=()=>dialog.close();
@@ -227,9 +253,10 @@ window.addEventListener('storage',e=>{if(e.key===null || e.key.startsWith(prefix
 window.EhTrail={
   identity(uid){
     if(uid!==trail.state().uid){
+      street?.close();
       if(trail.state().uid) dialog.close();
       get('ol').replaceChildren();day.replaceChildren();auto.checked=true;
-      get('canvas').width=640;
+      get('[data-plot]').width=640;
     }
     trail.identity(uid);
   },
