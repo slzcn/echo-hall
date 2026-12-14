@@ -54,3 +54,28 @@ test('expired points are removed when reading local history',async()=>{
   const data=new Map([['eh.trail.v1.a',JSON.stringify([{time:Date.now()-8*86400000}])]]);
   const a=setup(data);await a.track.identity('a');assert.equal(a.track.rows().length,0);
 });
+
+for(const source of ['INITIAL_SESSION','fallback']){
+  test('lobby restores trail identity through '+source,async()=>{
+    const boot=fs.readFileSync('js/boot.js','utf8');
+    const end=boot.indexOf('// defer 脚本在 DOMContentLoaded');
+    const a=setup(),session={user:{id:'restored'}};
+    let event,resolve;
+    const client={auth:{onAuthStateChange:fn=>{event=fn}}};
+    const noop=()=>{};
+    const ctx={window:{supabase:{createClient:()=>client},EhTrail:a.track},myUid:null,sb:null,
+      me:null,SB_URL:'',SB_ANON:'',subscribeWorld:noop,resyncMsgOwnership:noop,setTimeout:noop,
+      document:{},console,authHandled:true,resolveSession:()=>new Promise(r=>{resolve=r})};
+    vm.runInNewContext(boot.slice(boot.indexOf('function bootSupabase(){'),end)+'\nbootSupabase()',ctx);
+    assert.equal(a.track.state().uid,null);
+    if(source==='INITIAL_SESSION')event(source,session);
+    resolve(session);await new Promise(r=>setImmediate(r));
+    assert.equal(a.track.state().uid,'restored');
+    assert.equal(a.calls.length,0);
+    a.track.start(false);a.point(0);
+    event('SIGNED_IN',session);assert.equal(a.active.size,1);
+    event('SIGNED_OUT',null);assert.equal(a.active.size,0);
+    event('SIGNED_IN',session);assert.equal(a.track.state().uid,'restored');
+    assert.equal(a.active.size,0);
+  });
+}
