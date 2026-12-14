@@ -5,7 +5,7 @@
 //   ver.txt 自愈(比 BUILD_VER)察觉不到(壳与 ver.txt 都是新的), app.js 却还是旧的 → 永久锁死。
 //   故这里硬编码本文件版本, 供 index.html 版本自愈与壳的 __EH_BUILD_VER / ver.txt 交叉核对,
 //   不一致=壳与主脚本来自不同部署→硬恢复。★发版时必须与 index.html 的 app.js?v= 同步(ci-check 第3b节门禁)。
-window.__EH_APP_VER = '20261103-v152';
+window.__EH_APP_VER = '20261214-v153';
 // ★C5 运行时字节漂移核对: 注释/CI 声称可验「壳新 app.js 旧」, 但 index 自愈只比 BUILD_VER↔ver.txt。
 //   若 CDN 把旧字节写进新 ?v= 缓存, 壳与 ver.txt 一致却拿不到新逻辑。这里在脚本求值时交叉核对,
 //   不一致 → 触发硬恢复(与 index hardRecover 同策略: 清 shell/js 缓存后强刷)。

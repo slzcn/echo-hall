@@ -9,7 +9,7 @@
    但自己存一个 ADMIN_VER, 与线上 ver.txt 不一致时自动重载——避免后台改动后主人要手动强刷才能看到新功能。
    localStorage 存已到达版本防循环; 断网恢复复检。*/
 (function(){
-  var ADMIN_VER='20260813-historyend-admin';
+  var ADMIN_VER='20261214-v153-admin';
   window.__EH_ADMIN_VER=ADMIN_VER;
   function check(reason){
     fetch('ver-admin.txt?_='+Date.now(),{cache:'no-store'}).then(function(r){
@@ -1105,7 +1105,9 @@ async function _userLoadPage(isFirst){
 // ================= 页内用户管理页(真分页 · 无弹层) =================
 // state与弹层版分开, 互不干扰
 _userPageState = window._userPageState || { page:1, pageSize:50, q:'', filter:'all', sort:'created_at.desc', total:0, items:[], loading:false, initialized:false, detailUid:null };
+let usersRequest=0;
 async function loadUsersPage(reset){
+  const request=++usersRequest;
   const st=_userPageState;
   const tbody=$('#usersTbody'); if(!tbody) return;
   if(reset===true){ st.page=1; st.items=[]; st.total=0; }
@@ -1116,7 +1118,8 @@ async function loadUsersPage(reset){
   $('#usersTotalHint').textContent='加载中…';
   const params=new URLSearchParams({ page:String(st.page), pageSize:String(st.pageSize), filter:st.filter, sort:st.sort });
   if(st.q) params.set('q',st.q);
-  const res=await api('/users?'+params.toString());
+  const res=await api('/users?'+params.toString()).catch(()=>({ok:false,body:{error:'网络异常，请重试'}}));
+  if(request!==usersRequest) return;
   st.loading=false;
   if(!res.ok){
     tbody.innerHTML='<tr><td colspan="9" class="empty" style="color:var(--magenta)">'+esc(res.body?.error||('加载失败 '+res.status))+'</td></tr>';
