@@ -141,6 +141,12 @@ else
 fi
 
 section "1a3c. Presence 与私信轮询 single-flight"
+if node --test scripts/journey-response-order.js; then
+  pass "私信切换、乱序补偿与后台查询时序"
+else
+  fail "异步响应顺序回归"
+fi
+
 if node scripts/journey-poll-singleflight.js; then
   pass "慢网挂起不叠加 / 完成后恢复 / 旧 interval 反证通过"
 else
