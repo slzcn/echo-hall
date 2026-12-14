@@ -3,7 +3,7 @@
 'use strict';
 const prefix='eh.trail.v1.', week=7*86400000;
 function tracker(render){
-  let uid=null,watch=null,epoch=0,mode='',status='未开启',permission=null;
+  let uid=null,watch=null,epoch=0,mode='',status='等待身份就绪',permission=null;
   const key=()=>prefix+uid;
   const autoKey=()=>key()+'.auto';
   function rows(){
@@ -227,7 +227,8 @@ window.addEventListener('storage',e=>{if(e.key===null || e.key.startsWith(prefix
 window.EhTrail={
   identity(uid){
     if(uid!==trail.state().uid){
-      dialog.close();get('ol').replaceChildren();day.replaceChildren();auto.checked=true;
+      if(trail.state().uid) dialog.close();
+      get('ol').replaceChildren();day.replaceChildren();auto.checked=true;
       get('canvas').width=640;
     }
     trail.identity(uid);

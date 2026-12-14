@@ -33,9 +33,10 @@ function bootSupabase(){
   sb = window.supabase.createClient(SB_URL, SB_ANON, { auth:{ persistSession:true, autoRefreshToken:true } });
   try{ subscribeWorld(); }catch(e){ console.warn('world channel', e); }
   sb.auth.onAuthStateChange((ev,session)=>{
+    if(ev==="SIGNED_OUT") window.EhTrail?.identity(null);
     if((ev==='SIGNED_IN'||ev==='INITIAL_SESSION') && session?.user){
       const isReg = !!session.user.email;   // 有邮箱=正式账号; 匿名临时身份没有
-      myUid=session.user.id; resyncMsgOwnership();
+      myUid=session.user.id; window.EhTrail?.identity(myUid); resyncMsgOwnership();
       if(me) { me.id=myUid; if(isReg) me.registered=true; }
       // ★ 正式账号同步立即修正 UI: 不等异步 prof/acc 查询, 避免“已登录但显示临时身份”的中间态
       // (旧版本 localStorage 里 me.registered 可能缺失/为 false, 后台拉 prof 卡住时 UI 会一直错乱)
@@ -65,7 +66,7 @@ function bootSupabase(){
       const session = await resolveSession();   // 统一解析(带兜底重读), 与 ensureAuth 同源, 防刷新后误判"没登录"
       if(session?.user && !myUid){
         const isReg = !!session.user.email;
-        myUid=session.user.id; resyncMsgOwnership(); if(me){ me.id=myUid; if(isReg) me.registered=true; }
+        myUid=session.user.id; window.EhTrail?.identity(myUid); resyncMsgOwnership(); if(me){ me.id=myUid; if(isReg) me.registered=true; }
         // ★ 同主路径: 同步立即修正 UI, 不等异步 prof/acc 查询
         if(isReg && me){ try{saveIdentity();}catch(e){} try{paintIdentity();}catch(e){} }
         // 先恢复现场再补 DB 资料(同 onAuthStateChange 路径, 避免 hall 骨架空等)
