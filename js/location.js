@@ -40,14 +40,24 @@ function tracker(render){
   }
   function observe(state,id){
     permission=state;
-    state.onchange=()=>{ if(epoch===id && state.state!=='granted') stop('定位权限已失效'); };
+    function remember(){
+      if(epoch!==id || mode!=='auto' || state.state!=='granted') return;
+      try{localStorage.setItem(autoKey(),'1');}
+      catch{stop('无法保存自动记录设置');}
+    }
+    state.onchange=()=>{
+      if(epoch!==id) return;
+      if(state.state==='granted') remember();
+      else stop('定位权限已失效');
+    };
+    remember();
   }
   function begin(){
     if(!uid || !mode || document.hidden || watch!==null) return;
     if(!navigator.geolocation) return stop('当前环境不支持定位，请使用 HTTPS');
     const id=epoch,segment=Date.now()+'-'+Math.random().toString(36).slice(2);
     let last=null;
-    status='正在获取位置…';render();
+    status='正在获取位置…';
     try{
       watch=navigator.geolocation.watchPosition(pos=>{
         if(epoch!==id || document.hidden || !mode) return;
@@ -59,7 +69,10 @@ function tracker(render){
         if(last){
           const dt=time-last.time;
           const meters=Math.hypot(lat-last.lat,(lon-last.lon)*Math.cos(lat*Math.PI/180))*111320;
-          if(dt<10000 || (dt<300000 && meters<Math.max(30,accuracy,last.accuracy))) return;
+          if(dt<10000 || (dt<300000 && meters<Math.max(30,accuracy,last.accuracy))){
+            if(status!=='记录中'){status='记录中';render();}
+            return;
+          }
         }
         try{
           const list=rows();
@@ -74,6 +87,7 @@ function tracker(render){
         if(err.code===1) return stop('未获定位权限，请在浏览器设置中允许后重试');
         status='暂时无法定位，等待恢复';render();
       },{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+      render();
     }catch{stop('无法开启定位，请检查系统权限');}
   }
   function start(auto){
@@ -84,7 +98,7 @@ function tracker(render){
     mode=auto?'auto':'once';
     begin();
     const id=epoch;
-    navigator.permissions?.query({name:'geolocation'}).then(p=>{
+    Promise.resolve().then(()=>navigator.permissions.query({name:'geolocation'})).then(p=>{
       if(epoch===id && mode) observe(p,id);
     }).catch(()=>{}); // Browsers without permission queries rely on watch errors.
   }
@@ -94,7 +108,11 @@ function tracker(render){
     let p;
     try{p=await navigator.permissions.query({name:'geolocation'});}catch{}
     if(epoch!==id || document.hidden) return;
-    if(p?.state!=='granted') return stop('需要重新确认定位权限');
+    if(!p){
+      status='暂时无法确认权限，已暂停';
+      render();return;
+    }
+    if(p.state!=='granted') return stop('需要重新确认定位权限');
     observe(p,id);begin();
   }
   function identity(next){
@@ -140,7 +158,7 @@ dialog.innerHTML=`
 #ehTrail::backdrop{background:#030817aa}
 #ehTrail header,#ehTrail footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #ehTrail strong{font-size:19px}#ehTrail p{margin:10px 0;color:#b5c5d8}
-#ehTrail button,#ehTrailDay,#ehTrailStop{cursor:pointer;font:inherit;border:0;border-radius:12px;padding:10px 14px;background:#243147;color:#deedfc}
+#ehTrail button,#ehTrailDay{cursor:pointer;font:inherit;border:0;border-radius:12px;padding:10px 14px;background:#243147;color:#deedfc}
 #ehTrailDay{width:100%;margin-top:12px}
 #ehTrail [data-action]{background:#65e5d4;color:#0b2128;font-weight:700;flex:1}
 #ehTrail button:disabled{opacity:.45}#ehTrail label{display:block;padding:12px 0}
@@ -148,7 +166,10 @@ dialog.innerHTML=`
 #ehTrail output{display:block;color:#75e8d7;margin:10px 0}
 #ehTrail canvas[data-plot]{width:100%;display:block;border-radius:12px;background:#0a1220}
 #ehTrail ol{list-style:none;padding:0;max-height:140px;overflow:auto;font:12px/1.9 monospace;color:#c5d6e9}
-#ehTrailStop{position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);right:10px;z-index:99999;font:12px system-ui;background:#12443f;color:#aaffee;border:1px solid #559d90}
+body[data-eh-recording] .me-avatar::after{
+  content:"";position:absolute;bottom:0;left:0;width:14px;height:14px;pointer-events:none;
+  border-radius:50%;background:#0b3635 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2377ffe3' fill-rule='evenodd' d='M12 23S3 14 3 10a9 9 0 1 1 18 0c0 4-9 13-9 13ZM12 6a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z'/%3E%3C/svg%3E") center/12px no-repeat}
+#ehTrailStop{color:var(--cyan);margin-top:6px}
 #ehTrail [hidden],#ehTrailStop[hidden]{display:none!important}
 #ehTrail [data-map-open]{width:100%;background:#153a45;color:#8bfff0;margin-top:10px}
 #ehTrail [data-map-note]{display:block;margin:6px auto 10px;text-align:center;color:#b5c5d8}
@@ -160,7 +181,7 @@ dialog.innerHTML=`
 #ehTrail [data-map-detail]{padding-bottom:8px;font-size:13px;color:#82efdf;text-align:center}
 #ehTrail ol button{width:100%;padding:7px 2px;background:none;color:inherit;border-bottom:1px solid #30445a;border-radius:0}
 #ehTrail ol button:hover{background:#1e3046}
-#ehTrailStop{height:38px;width:38px;padding:7px;border-radius:50%}
+
 </style>
 <header><strong>我的足迹</strong><button aria-label="关闭足迹">关闭</button></header>
 <p>前台记录，后台暂停。足迹存本机，底图由 OpenStreetMap 提供。</p>
@@ -181,13 +202,13 @@ dialog.innerHTML=`
 <p>本机最多保留近 7 天的 3000 个点，访问时清理过期记录。清除网站数据会删除足迹。停止记录会同时关闭自动开启。</p>`;
 const badge=document.createElement('button');
 badge.id='ehTrailStop';badge.hidden=true;
-document.body.append(dialog,badge);
+document.body.append(dialog);
 const get=s=>dialog.querySelector(s),day=get('select'),auto=get('input'),action=get('[data-action]');
 const trail=tracker(render);
 const street=window.EhTrailMap?.(dialog);
 get('[data-map-panel]').hidden=!street;
 dialog.onclose=()=>{ if(!dialog.open) street?.close(); };
-badge.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>';
+badge.type='button';badge.className='dbtn';badge.textContent='停止记录足迹';
 const date=t=>new Date(t).toLocaleDateString('sv-SE');
 function plot(points){
   const ctx=get('[data-plot]').getContext('2d');
@@ -214,12 +235,21 @@ function plot(points){
   });
 }
 function render(){
-  const {uid,mode,status}=trail.state();
-  badge.hidden=!mode;badge.title=status+' · 点击停止定位';badge.setAttribute('aria-label',badge.title);
+  const {uid,mode,status,active}=trail.state();
+  document.body.toggleAttribute('data-eh-recording',active);
+  for(const avatar of document.querySelectorAll('#meBtn,#meBtnHall')){
+    if(active) avatar.setAttribute('aria-description','足迹定位已开启，点此可停止');
+    else avatar.removeAttribute('aria-description');
+  }
+  badge.hidden=!mode;
   const entry=document.getElementById('meTrail');
-  if(entry) entry.textContent='◎ 我的足迹 · 地图'+(mode?' · '+status:'');
+  if(entry){
+    entry.textContent='◎ 我的足迹 · 地图'+(mode?' · '+status:'');
+    if(entry.nextElementSibling!==badge) entry.after(badge);
+  }
   if(!dialog.open) return;
-  get('output').textContent=status+(mode==='auto'?' · 自动模式':mode?' · 仅本次':'');
+  const info=status+(mode==='auto'?' · 自动模式':mode?' · 仅本次':'');
+  if(get('output').textContent!==info) get('output').textContent=info;
   action.textContent=mode?'停止记录':'开启记录';action.disabled=!uid;
   get('label').hidden=!!mode;
   let rows=[];
