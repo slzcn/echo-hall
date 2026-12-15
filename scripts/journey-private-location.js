@@ -11,7 +11,7 @@ function setup(data=new Map()){
   vm.runInNewContext(code,env);
   const track=env.module.exports(()=>{});
   const point=(i,accuracy=10)=>calls[i].ok({timestamp:Date.now(),coords:{latitude:31,longitude:121,accuracy}});
-  return {track,calls,point,permission,data,active,doc:env.document};
+  return {env,track,calls,point,permission,data,active,doc:env.document};
 }
 test('first visit, denial, retry, pause, resume, stop and stale events',async()=>{
   const {track:t,calls,point,doc,active,data}=setup();
@@ -94,4 +94,25 @@ test('map never bridges a pause and ignores late loads after close',async()=>{
   assert.equal(painted,1);
   const broken=createView(()=>Promise.reject(Error('offline')),()=>{},()=>{errors++});
   await broken.show(points);assert.equal(errors,1);
+});
+
+test('automatic choice survives low accuracy and transient permission query failure',async()=>{
+  const a=setup();await a.track.identity('a');a.track.start(true);
+  a.point(0,500);await new Promise(r=>setImmediate(r));
+  assert.equal(a.track.rows().length,0);
+  const b=setup(a.data);
+  const api=b.env.navigator.permissions;
+  b.env.navigator.permissions={query:async()=>{throw Error('temporarily unavailable')}};
+  await b.track.identity('a');assert.equal(b.calls.length,0);
+  b.env.navigator.permissions=api;
+  await b.track.resume();await b.track.resume();
+  assert.equal(b.calls.length,1);
+  b.track.stop();await b.track.resume();assert.equal(b.active.size,0);
+  const c=setup(b.data);await c.track.identity('a');assert.equal(c.calls.length,0);
+});
+test('permission granted after stop cannot re-enable automatic recording',async()=>{
+  const a=setup();await a.track.identity('a');
+  a.permission.state='prompt';a.track.start(true);await new Promise(r=>setImmediate(r));
+  const late=a.permission.onchange;a.track.stop();a.permission.state='granted';late();
+  const b=setup(a.data);await b.track.identity('a');assert.equal(b.calls.length,0);
 });
